@@ -37,6 +37,27 @@ pub enum Params {
 }
 
 impl Params {
+    fn visibility_key(&self) -> Option<&'static str> {
+        match self {
+            Self::DisplayBrightness(_) | Self::DisplayBrightnessExact(_) => {
+                Some("show_brightness_osd")
+            }
+            Self::DisplayToggle(_) => Some("show_display_toggle_osd"),
+            Self::DisplayNumber(_) => None,
+            Self::KeyboardBrightness(_) => Some("show_keyboard_brightness_osd"),
+            Self::KeyboardLayout(_) => Some("show_keyboard_layout_osd"),
+            Self::SinkVolume(_) => Some("show_volume_osd"),
+            Self::SourceVolume(_) => Some("show_source_volume_osd"),
+            Self::AirplaneMode(_) => Some("show_airplane_mode_osd"),
+            Self::TouchpadEnabled(_) => Some("show_touchpad_osd"),
+        }
+    }
+
+    /// Identify-display numbers have no visibility key and stay shown.
+    pub fn enabled(&self) -> bool {
+        self.visibility_key().is_none_or(config::osd_enabled)
+    }
+
     fn icon_name(&self) -> &'static str {
         match self {
             Self::DisplayBrightness(_) | Self::DisplayBrightnessExact(_) => {
@@ -455,5 +476,57 @@ impl State {
             Msg::Ignore => (Some(self), Task::none()),
             Msg::Close(id) => (None, destroy_layer_surface(id)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cosmic_comp_config::input::TouchpadOverride;
+
+    #[test]
+    fn visibility_keys_cover_toggleable_osds() {
+        assert_eq!(
+            Params::KeyboardLayout("English (US)".into()).visibility_key(),
+            Some("show_keyboard_layout_osd")
+        );
+        assert_eq!(
+            Params::DisplayBrightness(1.0).visibility_key(),
+            Some("show_brightness_osd")
+        );
+        assert_eq!(
+            Params::DisplayBrightnessExact(0.5).visibility_key(),
+            Some("show_brightness_osd")
+        );
+        assert_eq!(
+            Params::DisplayToggle(DisplayMode::All).visibility_key(),
+            Some("show_display_toggle_osd")
+        );
+        assert_eq!(Params::DisplayNumber(1).visibility_key(), None);
+        assert_eq!(
+            Params::KeyboardBrightness(0.4).visibility_key(),
+            Some("show_keyboard_brightness_osd")
+        );
+        assert_eq!(
+            Params::AirplaneMode(true).visibility_key(),
+            Some("show_airplane_mode_osd")
+        );
+        assert_eq!(
+            Params::TouchpadEnabled(TouchpadOverride::None).visibility_key(),
+            Some("show_touchpad_osd")
+        );
+        let volume = NodeVolume {
+            volume: 10,
+            mute: false,
+        };
+        assert_eq!(
+            Params::SinkVolume(volume).visibility_key(),
+            Some("show_volume_osd")
+        );
+        assert_eq!(
+            Params::SourceVolume(volume).visibility_key(),
+            Some("show_source_volume_osd")
+        );
+        assert!(Params::DisplayNumber(1).enabled());
     }
 }

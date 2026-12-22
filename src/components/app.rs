@@ -295,6 +295,9 @@ impl App {
     }
 
     fn create_indicator(&mut self, params: osd_indicator::Params) -> cosmic::app::Task<Msg> {
+        if !params.enabled() {
+            return Task::none();
+        }
         if let Some((_id, state)) = &mut self.indicator {
             state
                 .replace_params(params)
@@ -966,23 +969,11 @@ impl cosmic::Application for App {
                 self.create_indicator(osd_indicator::Params::TouchpadEnabled(enabled))
             }
             Msg::Display(enabled) => {
-                let mut cmds = Vec::new();
-
                 let Some(enabled) = enabled else {
                     log::warn!("Display event received with None value");
                     return Task::none();
                 };
-                let id = SurfaceId::unique();
-                let (state, cmd) = osd_indicator::State::new(
-                    id,
-                    osd_indicator::Params::DisplayToggle(enabled),
-                    self.margin,
-                );
-                if let Some(old) = self.indicator.replace((id, state)) {
-                    cmds.push(destroy_layer_surface(old.0));
-                }
-                cmds.push(cmd);
-                iced::Task::batch(cmds)
+                self.create_indicator(osd_indicator::Params::DisplayToggle(enabled))
             }
             Msg::OutputInfo(output, name) => {
                 if self.wayland_connection.is_none() {
