@@ -50,8 +50,10 @@ pub struct State {
     responder: Option<polkit_agent_helper::Responder>,
     password: String,
     password_visible: bool,
-    message: Option<String>, // TODO show
-    password_label: String,  // TODO
+    message: Option<String>,
+    error: Option<String>,
+    password_prompt: bool,
+    password_label: String, // TODO
     echo: bool,
     pub text_input_id: iced::id::Id,
     sensitive: bool,
@@ -89,6 +91,8 @@ impl State {
                 password: String::new(),
                 password_visible: false,
                 message: None,
+                error: None,
+                password_prompt: false,
                 password_label: String::new(),
                 echo: false,
                 text_input_id,
@@ -134,20 +138,26 @@ impl State {
                 polkit_agent_helper::Event::Request(s, echo) => {
                     self.password_label = s;
                     self.echo = echo;
+                    // Password prompt means the fingerprint module has finished.
+                    self.password_prompt = true;
+                    self.error = None;
+                    self.message = None;
                     // PAM modules like pam_systemd_home re-prompt within the same
                     // conversation after a wrong password instead of failing.
                     if !self.sensitive {
                         self.retries += 1;
                         self.sensitive = true;
                         self.password.clear();
-                        let cmd = widget::text_input::focus(self.text_input_id.clone());
-                        return (Some(self), cmd);
                     }
+                    let cmd = widget::text_input::focus(self.text_input_id.clone());
+                    return (Some(self), cmd);
                 }
                 polkit_agent_helper::Event::ShowError(s) => {
-                    self.message = Some(s);
+                    self.error = Some(s);
                 }
                 polkit_agent_helper::Event::ShowDebug(s) => {
+                    // Keep the previous error: pam_fprintd follows a failed
+                    // match with the next finger prompt immediately.
                     self.message = Some(s);
                 }
                 polkit_agent_helper::Event::Complete(success) => {
@@ -158,12 +168,18 @@ impl State {
                         self.sensitive = true;
                         self.responder = None;
                         self.password.clear();
+                        self.password_prompt = false;
+                        self.message = None;
+                        self.error = None;
                         let cmd = widget::text_input::focus(self.text_input_id.clone());
                         return (Some(self), cmd);
                     };
                 }
             },
             Msg::Authenticate => {
+                if !self.password_prompt {
+                    return (Some(self), Task::none());
+                }
                 self.sensitive = false; // TODO: show spinner?
                 if let Some(responder) = self.responder.clone() {
                     let password = self.password.clone();
@@ -213,7 +229,7 @@ impl State {
         };
         let mut cancel_button = widget::button::standard(&self.msg_cancel).on_press(Msg::Cancel);
         let mut authenticate_button = widget::button::suggested(&self.msg_authenticate);
-        if self.sensitive {
+        if self.sensitive && self.password_prompt {
             password_input = password_input.on_input(Msg::Password);
 
             if self.responder.is_some() {
@@ -221,8 +237,29 @@ impl State {
                 authenticate_button = authenticate_button.on_press(Msg::Authenticate);
             }
         }
-        let mut right_column: Vec<cosmic::Element<_>> = vec![password_input.into()];
-        if self.retries > 0 {
+        let mut right_column: Vec<cosmic::Element<_>> = Vec::new();
+        // One slot for the finger message or the password field. The height is
+        // the secure input: 16px lock/eye icons plus 8px padding on each side.
+        if self.password_prompt {
+            right_column.push(password_input.into());
+        } else {
+            let info = self.message.as_deref().unwrap_or("");
+            right_column.push(
+                widget::container(widget::text::body(info))
+                    .width(iced::Length::Fill)
+                    .center_y(iced::Length::Fixed(32.0))
+                    .into(),
+            );
+        }
+        if let Some(error) = &self.error {
+            right_column.push(
+                widget::text::body(error)
+                    .class(cosmic::theme::Text::Color(iced::Color::from_rgb(
+                        1.0, 0.0, 0.0,
+                    )))
+                    .into(),
+            );
+        } else if self.retries > 0 {
             right_column.push(
                 widget::text::body(&self.msg_invalid_password)
                     .class(cosmic::theme::Text::Color(iced::Color::from_rgb(
